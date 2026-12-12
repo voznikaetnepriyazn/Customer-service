@@ -5,11 +5,16 @@ import (
 	"os"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
 
+	//"github.com/rs/cors"
+
 	"github.com/voznikaetnepriyazn/Customer-service/internal/config"
 	handlers "github.com/voznikaetnepriyazn/Customer-service/internal/http-server/handlers/customer"
+
+	//uuidparam "github.com/voznikaetnepriyazn/Customer-service/internal/http-server/middleware/uuid"
 	"github.com/voznikaetnepriyazn/Customer-service/internal/lib/logger/sl"
 	"github.com/voznikaetnepriyazn/Customer-service/internal/storage"
 	"github.com/voznikaetnepriyazn/Customer-service/internal/storage/postgresql"
@@ -58,6 +63,13 @@ func main() {
 		ServerHeader:  "Fiber",
 	})
 
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{"http://localhost:3001"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowCredentials: true,
+	}))
+
 	registerRouter(app, logger, customerService)
 
 	addr := cfg.HTTPServer.Address
@@ -76,11 +88,14 @@ func registerRouter(app *fiber.App, log *slog.Logger, service storage.CustomerSe
 	api := app.Group("/api/v1")
 
 	api.Post("/customer", handlers.NewAdd(log, service))
-	api.Get("/customer/:id", handlers.NewGetById(log, service))
 	api.Get("/customer", handlers.NewGetAll(log, service))
-	api.Put("/customer/:id/fullName", handlers.NewUpdate(log, service))
-	api.Delete("customer/:id", handlers.NewDelete(log, service))
-	api.Get("/customer/:id", handlers.NewIscustomerCreated(log, service))
+
+	idGroup := api.Group("/customer/:id")
+
+	idGroup.Get("", handlers.NewGetById(log, service))
+	idGroup.Patch("/fullName", handlers.NewUpdate(log, service))
+	idGroup.Delete("", handlers.NewDelete(log, service))
+	idGroup.Get("/exists", handlers.NewIscustomerCreated(log, service))
 }
 
 func setUpLogger(env string) *slog.Logger {

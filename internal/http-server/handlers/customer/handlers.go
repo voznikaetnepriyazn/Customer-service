@@ -4,8 +4,8 @@ import (
 	"errors"
 	"log/slog"
 
+	api "github.com/voznikaetnepriyazn/Customer-service/internal/http-server/middleware/api"
 	"github.com/voznikaetnepriyazn/Customer-service/internal/http-server/middleware/logger"
-	uuidparam "github.com/voznikaetnepriyazn/Customer-service/internal/http-server/middleware/uuid"
 	response "github.com/voznikaetnepriyazn/Customer-service/internal/lib/api/response"
 	decodejson "github.com/voznikaetnepriyazn/Customer-service/internal/lib/decode"
 	"github.com/voznikaetnepriyazn/Customer-service/internal/lib/logger/sl"
@@ -21,7 +21,7 @@ type Response struct {
 }
 
 type RequestFullStruct struct {
-	Customer customer.Customer
+	Customer customer.CustomerJSON `json:"customer"`
 }
 
 type Request struct {
@@ -40,24 +40,15 @@ type Crud interface {
 
 func NewAdd(log *slog.Logger, adder storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.add.New"
-
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
-
 		var req RequestFullStruct
-
 		if !decodejson.DecodeJSON(c, &req, log) {
 			return nil
 		}
 
-		if !valid.Validate(c, &req, log) {
-			return nil
-		}
+		// convert DTO in db model
+		custForDB := req.Customer.ToDomain()
 
-		//проверка на уже существующее значение
-		id, err := adder.AddURL(req.Customer)
+		id, err := adder.AddURL(custForDB)
 		if errors.Is(err, storage.ErrUrlExist) {
 			log.Info("url already exists", slog.Any("url", req.Customer))
 
@@ -68,7 +59,6 @@ func NewAdd(log *slog.Logger, adder storage.CustomerService) fiber.Handler {
 			return nil
 		}
 
-		//прочие ошибки
 		if err != nil {
 			log.Error("failed to add url", sl.Err(err))
 
@@ -97,223 +87,113 @@ func responseOK(c fiber.Ctx) error {
 
 func NewDelete(log *slog.Logger, deleter storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.delete.New"
-
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
-
-		uuidParam, ok := uuidparam.UUIDFromCtx(c, "id")
-		if ok {
-			return nil
+		// Используем хелпер вместо мидлвара - этот хелпер перенести в нужную папку!!!
+		id, err := api.GetUUIDFromParams(c, "id")
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
 
-		err := deleter.DeleteURL(uuidParam)
+		err = deleter.DeleteURL(id)
 		if errors.Is(err, storage.ErrUrlNotFound) {
-			log.Info("url not found", "id", uuidParam)
-
-			c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "not found",
-			})
-
-			return nil
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
 		}
 
 		if err != nil {
 			log.Error("failed to delete url", sl.Err(err))
-
-			c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "internal error",
-			})
-
-			return nil
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "internal error"})
 		}
 
-		log.Info("deleted url", slog.Any("deleted", uuidParam))
-
-		responseOK(c)
-
-		return nil
+		log.Info("deleted url", "id", id)
+		return responseOK(c)
 	}
 }
 
 func NewGetAll(log *slog.Logger, get storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.getById.New"
-
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
-
-		resURL, err := get.GetAllURL()
-		if errors.Is(err, storage.ErrUrlNotFound) {
-			log.Info("urls not found")
-
-			c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "not found",
-			})
-
-			return nil
-		}
-
+		customers, err := get.GetAllURL()
 		if err != nil {
-			log.Error("failed to get url", sl.Err(err))
-
-			c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "internal error",
-			})
-
-			return nil
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "internal error"})
 		}
 
-		log.Info("got urls", slog.Any("urls", resURL))
+		// convert array of db models to DTO array
+		response := make([]customer.CustomerJSON, len(customers))
+		for i, cust := range customers {
+			response[i] = cust.ToJSON()
+		}
 
-		c.Status(fiber.StatusCreated).JSON(fiber.Map{
-			"urls": resURL,
-		})
-
-		return nil
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"urls": response})
 	}
 }
 
 func NewGetById(log *slog.Logger, get storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.getById.New"
-
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
-
-		uuidParam, ok := uuidparam.UUIDFromCtx(c, "id")
-		if ok {
-			return nil
+		id, err := api.GetUUIDFromParams(c, "id")
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
-		resURL, err := get.GetByIdURL(uuidParam)
+
+		resURL, err := get.GetByIdURL(id)
 		if errors.Is(err, storage.ErrUrlNotFound) {
-			log.Info("url not found", slog.String("id", uuidParam.String()))
-
-			c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "not found",
-			})
-
-			return nil
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
 		}
 
 		if err != nil {
 			log.Error("failed to get url", sl.Err(err))
-
-			c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "internal error",
-			})
-
-			return nil
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "internal error"})
 		}
 
-		log.Info("got url", slog.Any("url", resURL))
-
-		c.Status(fiber.StatusCreated).JSON(fiber.Map{
-			"url": resURL,
-		})
-
-		return nil
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"customer": resURL.ToJSON()})
 	}
 }
 
-func NewUpdate(log *slog.Logger, update storage.CustomerService) fiber.Handler {
+func NewUpdate(log *slog.Logger, storage storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.update.New"
+		l := logger.FromCtx(c)
 
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
+		id, err := api.GetUUIDFromParams(c, "id")
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 
 		var req RequestFullStruct
-
-		if !decodejson.DecodeJSON(c, &req, log) {
+		if !decodejson.DecodeJSON(c, &req, l) {
 			return nil
 		}
 
-		if !valid.Validate(c, &req, log) {
+		if !valid.Validate(c, &req, l) {
 			return nil
 		}
 
-		err := update.UpdateURL(req.Customer)
-		if errors.Is(err, storage.ErrUrlNotFound) {
-			log.Info("url not found", "id", req)
+		custForDB := req.Customer.ToDomain()
+		custForDB.Id = id // link ID from URL with object
 
-			c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "not found",
-			})
-
-			return nil
-		}
-
+		err = storage.UpdateURL(custForDB)
 		if err != nil {
-			log.Error("failed to get url", sl.Err(err))
-
-			c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "internal error",
-			})
-
-			return nil
+			l.Error("failed to update customer", "id", id, sl.Err(err))
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "internal error"})
 		}
 
-		log.Info("updated url", slog.Any("url", req))
-
-		responseOK(c)
-
-		return nil
+		return responseOK(c)
 	}
 }
 
 func NewIscustomerCreated(log *slog.Logger, ord storage.CustomerService) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		const op = "handlers.url.IsOrderCreated.New"
-
-		log := logger.FromCtx(c)
-
-		log.Info("handling request")
-
-		var req Request
-
-		if !decodejson.DecodeJSON(c, &req, log) {
-			return nil
+		id, err := api.GetUUIDFromParams(c, "id")
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
 
-		if !valid.Validate(c, &req, log) {
-			return nil
-		}
-
-		uuidParam, ok := uuidparam.UUIDFromCtx(c, "id")
-		if ok {
-			return nil
-		}
-
-		resId, err := ord.IsCustomerCreatedURL(uuidParam)
-		if resId == false {
-			log.Info("url not found", "id", resId)
-
-			c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "not found",
-			})
-
-			return nil
-		}
-
+		exists, err := ord.IsCustomerCreatedURL(id)
 		if err != nil {
 			log.Error("failed to check url", sl.Err(err))
-
-			c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "internal error",
-			})
-
-			return nil
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "internal error"})
 		}
 
-		log.Info("url exist", slog.Any("url", uuidParam))
+		if !exists {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"created": false})
+		}
 
-		responseOK(c)
-
-		return nil
+		return responseOK(c)
 	}
 }

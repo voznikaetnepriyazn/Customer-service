@@ -20,7 +20,7 @@ type CustomerService interface {
 
 	GetAllURL() ([]customer.Customer, error)
 
-	GetByIdURL(id uuid.UUID) (uuid.UUID, error)
+	GetByIdURL(id uuid.UUID) (customer.Customer, error)
 
 	UpdateURL(customer customer.Customer) error
 

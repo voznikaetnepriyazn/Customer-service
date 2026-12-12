@@ -10,7 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// генерация ид запроса
+// RequestID generates ID for every request
 func RequestID() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -25,7 +25,7 @@ func RequestID() fiber.Handler {
 	}
 }
 
-// перехват паники - обертка запроса в дефер и рековер
+// Recoverer takes panic and recover
 func Recoverer(log *slog.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		defer func() {
@@ -51,7 +51,7 @@ func Recoverer(log *slog.Logger) fiber.Handler {
 	}
 }
 
-// получение ид из контекста
+// GetReqID takes request's ID from context
 func GetReqID(ctx context.Context) string {
 	if ctx == nil {
 		return ""

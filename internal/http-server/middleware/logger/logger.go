@@ -38,6 +38,7 @@ func New(log *slog.Logger) fiber.Handler {
 	}
 }
 
+// LogQuery creates logger for every request
 func LogQuery(log *slog.Logger, op string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		log = log.With(
@@ -50,6 +51,7 @@ func LogQuery(log *slog.Logger, op string) fiber.Handler {
 	}
 }
 
+// FromCtx takes logger from request's context
 func FromCtx(c fiber.Ctx) *slog.Logger {
 	if v := c.Locals("logger"); v != nil {
 		if log, ok := v.(*slog.Logger); ok {

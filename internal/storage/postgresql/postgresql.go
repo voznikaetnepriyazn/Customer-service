@@ -2,9 +2,11 @@ package postgresql
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/voznikaetnepriyazn/Customer-service/internal/models/customer"
+	"github.com/voznikaetnepriyazn/Customer-service/internal/storage"
 
 	"github.com/google/uuid"
 )
@@ -35,24 +37,22 @@ func (s *Storage) Close() error {
 	return nil
 }
 
-func (s *Storage) AddURL(customer customer.Customer) (uuid.UUID, error) {
+func (s *Storage) AddURL(cust customer.Customer) (uuid.UUID, error) {
 	const op = "storage.postgresql.addURL"
 
-	newID := uuid.New()
-
-	stmt, err := s.db.Prepare(
-		`INSERT INTO customer (Id, FullName, Email, PhoneNumber, City, FullAdress, PostalCode) 
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`)
-	if err != nil {
-		return uuid.UUID{}, fmt.Errorf("%s: prepare statement: %w", op, err)
+	if cust.Id == uuid.Nil {
+		cust.Id = uuid.New()
 	}
-	defer stmt.Close()
+
+	query := `
+		INSERT INTO customer (Id, FullName, Email, PhoneNumber, City, FullAdress, PostalCode) 
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING Id`
 
 	var insertedID uuid.UUID
-	err = stmt.QueryRow(newID, customer.Id).Scan(&insertedID)
+	err := s.db.QueryRow(query, cust.Id, cust.FullName, cust.Email, cust.PhoneNumber, cust.City, cust.FullAdress, cust.PostalCode).Scan(&insertedID)
 	if err != nil {
-		return uuid.UUID{}, fmt.Errorf("%s: execute query: %w", op, err)
+		return uuid.Nil, fmt.Errorf("%s: execute query: %w", op, err)
 	}
 
 	return insertedID, nil
@@ -79,91 +79,85 @@ func (s *Storage) DeleteURL(id uuid.UUID) error {
 func (s *Storage) GetAllURL() ([]customer.Customer, error) {
 	const op = "storage.postgresql.getAllURL"
 
-	stmt, err := s.db.Prepare(`
-		SELECT Id, FullName, Email, PhoneNumber, City, FullAdress, PostalCode
-		FROM customer 
-		ORDER BY FullName ASC
-		`)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-	defer stmt.Close()
+	query := `SELECT "Id", "FullName", "Email", "PhoneNumber", "City", "FullAdress", "PostalCode" 
+              FROM customer 
+              ORDER BY "FullName" ASC`
 
-	row, err := stmt.Query()
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	defer stmt.Close()
+	defer rows.Close()
 
 	var customers []customer.Customer
-	for row.Next() {
-		var customer customer.Customer
-		err := row.Scan(&customer)
+	for rows.Next() {
+		var c customer.Customer
+		// Scan correctly works with sql.NullInt64
+		err := rows.Scan(&c.Id, &c.FullName, &c.Email, &c.PhoneNumber, &c.City, &c.FullAdress, &c.PostalCode)
 		if err != nil {
-			return nil, fmt.Errorf("%s: scann failed: %w", op, err)
+			return nil, fmt.Errorf("%s: scan failed: %w", op, err)
 		}
-		customers = append(customers, customer)
+		customers = append(customers, c)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: rows error: %w", op, err)
 	}
 
 	return customers, nil
 }
 
-func (s *Storage) GetByIdURL(id uuid.UUID) (uuid.UUID, error) {
+func (s *Storage) GetByIdURL(id uuid.UUID) (customer.Customer, error) {
 	const op = "storage.postgresql.getByIdURL"
 
-	stmt, err := s.db.Prepare(` //some troubles here in query and returnable variable
-	SELECT Id, FullName, Email, PhoneNumber, City, FullAdress, PostalCode FROM customer WHERE Id = $1'
-	`)
-	if err != nil {
-		return uuid.UUID{}, fmt.Errorf("%s: %w", op, err)
-	}
-	defer stmt.Close()
+	query := `SELECT "Id", "FullName", "Email", "PhoneNumber", "City", "FullAdress", "PostalCode" FROM customer WHERE "Id" = $1`
 
-	var customer uuid.UUID
-	err = stmt.QueryRow(id).Scan(&customer)
+	var c customer.Customer
+	err := s.db.QueryRow(query, id).Scan(&c.Id, &c.FullName, &c.Email, &c.PhoneNumber, &c.City, &c.FullAdress, &c.PostalCode)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return uuid.UUID{}, fmt.Errorf("%s: customer not found", op)
+		if errors.Is(err, sql.ErrNoRows) {
+			return customer.Customer{}, fmt.Errorf("%s: %w", op, storage.ErrUrlNotFound)
 		}
-		return uuid.UUID{}, fmt.Errorf("%s: %w", op, err)
+		return customer.Customer{}, fmt.Errorf("%s: %w", op, err)
 	}
 
-	return customer, nil
+	return c, nil
 }
 
-func (s *Storage) UpdateURL(customer customer.Customer) error {
+func (s *Storage) UpdateURL(cust customer.Customer) error {
 	const op = "storage.postgresql.updateURL"
 
-	newID := uuid.New()
+	query := `
+		UPDATE customer
+		SET "FullName" = $1, "PhoneNumber" = $2, "City" = $3, "FullAdress" = $4, "PostalCode" = $5
+		WHERE "Id" = $6`
 
-	stmt, err := s.db.Prepare(
-		`UPDATE customer
-		SET FullName = $1, Email = $2, PhoneNumber = $3, City = $4, FullAdress = $5, PostalCode = $6
-		WHERE Id = $7
-		RETURNING Id, FullName, Email, PhoneNumber, City, FullAdress, PostalCode
-		`)
-	if err != nil {
-		return fmt.Errorf("%s: prepare statement: %w", op, err)
-	}
-	defer stmt.Close()
-
-	var insertedID uuid.UUID //herre troubles too
-	err = stmt.QueryRow(newID, customer.Id).Scan(&insertedID)
+	result, err := s.db.Exec(query, cust.FullName, cust.PhoneNumber, cust.City, cust.FullAdress, cust.PostalCode, cust.Id)
 	if err != nil {
 		return fmt.Errorf("%s: execute query: %w", op, err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: failed to get rows affected: %w", op, err)
+	}
+
+	if rowsAffected == 0 {
+		return storage.ErrUrlNotFound
 	}
 
 	return nil
 }
 
 func (s *Storage) IsCustomerCreatedURL(id uuid.UUID) (bool, error) {
-	cust, err := s.GetByIdURL(id)
-	if err != nil {
-		return false, err
-	}
+	const op = "storage.postgresql.IsCustomerCreatedURL"
 
-	if cust == (uuid.UUID{}) {
-		return false, err
+	_, err := s.GetByIdURL(id)
+	if err != nil {
+		if errors.Is(err, storage.ErrUrlNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("%s: %w", op, err)
 	}
 
 	return true, nil
